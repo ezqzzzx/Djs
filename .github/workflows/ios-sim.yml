@@ -1,0 +1,41 @@
+name: macOS + iOS Simulator via Commit
+
+on:
+  push:
+    paths:
+      - '.github/workflows/ios-sim.yml'
+  workflow_dispatch:
+
+jobs:
+  macos-ios:
+    runs-on: macos-latest
+    timeout-minutes: 45 # Evita gastar toda a cota grátis (multiplicador 10x)
+
+    steps:
+      - name: Configurar senha do usuário e VNC (Compartilhamento de Tela)
+        run: |
+          sudo dscl . -passwd /Users/runner "SuaSenhaForte@123"
+          sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
+            -activate -configure -access -on \
+            -clientopts -setvnclegacy -vnclegacy yes \
+            -clientopts -setvncpw -vncpw "SuaSenhaForte@123" \
+            -restart -agent -privs -all
+
+      - name: Instalar e conectar Tailscale
+        run: |
+          brew install --cask tailscale
+          sudo /Applications/Tailscale.app/Contents/MacOS/Tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname=github-mac
+
+      - name: Abrir o iOS Simulator
+        run: |
+          open -a Simulator
+          sleep 10
+          # Inicia o primeiro simulador de iPhone disponível
+          DEVICE_UDID=$(xcrun simctl list devices available | grep -m 1 "iPhone" | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl boot "$DEVICE_UDID" || true
+
+      - name: Manter máquina ativa
+        run: |
+          echo "Conecte via VNC no host 'github-mac' (IP do Tailscale) | Usuario: runner"
+          sleep 2400
+          
