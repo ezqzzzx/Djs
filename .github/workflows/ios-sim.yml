@@ -12,9 +12,9 @@ jobs:
     timeout-minutes: 45 # Evita gastar toda a cota grátis (multiplicador 10x)
 
     steps:
-      - name: Configurar senha do usuário e VNC (Compartilhamento de Tela)
+      - name: Criar utilizador admin e ativar VNC
         run: |
-          sudo dscl . -passwd /Users/runner "SuaSenhaForte@123"
+          sudo sysadminctl -addUser admin -fullName "Admin" -password "SuaSenhaForte@123" -admin
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -activate -configure -access -on \
             -clientopts -setvnclegacy -vnclegacy yes \
@@ -30,12 +30,10 @@ jobs:
         run: |
           open -a Simulator
           sleep 10
-          # Inicia o primeiro simulador de iPhone disponível
           DEVICE_UDID=$(xcrun simctl list devices available | grep -m 1 "iPhone" | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$DEVICE_UDID" || true
 
       - name: Manter máquina ativa
         run: |
-          echo "Conecte via VNC no host 'github-mac' (IP do Tailscale) | Usuario: runner"
+          echo "Conecte via VNC no host 'github-mac' (IP do Tailscale) | Utilizador: admin"
           sleep 2400
-          
