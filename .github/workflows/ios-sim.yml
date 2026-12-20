@@ -1,4 +1,4 @@
-name: macOS + iOS Simulator (Diagnóstico VNC)
+name: macOS + iOS Simulator (TCC + Display)
 
 on:
   push:
@@ -12,26 +12,90 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Evitar sleep do display virtual e liberar Firewall
+      - name: Diagnóstico de Display e Schema TCC
         run: |
           sudo pmset -a displaysleep 0 sleep 0 disksleep 0
-          sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate off || true
-          echo "=== CHECK DE DISPLAY VIRTUAL ==="
+          echo "=== VERSÃO MACOS ==="
+          sw_vers
+          echo "=== DISPLAYS ANTES ==="
+          system_profiler SPDisplaysDataType
+          TCC_DB="/Library/Application Support/com.apple.TCC/TCC.db"
+          echo "=== SCHEMA TCC ==="
+          sudo sqlite3 "$TCC_DB" ".schema access" || echo "TCC protegido por SIP"
+
+      - name: Injetar permissões TCC dinamicamente (ScreenCapture + Accessibility)
+        run: |
+          sudo python3 - << 'EOF'
+          import sqlite3, time
+
+          db_path = "/Library/Application Support/com.apple.TCC/TCC.db"
+          services = ["kTCCServiceScreenCapture", "kTCCServiceAccessibility"]
+          clients = [
+              ("com.apple.RemoteDesktop.Agent", 0),
+              ("com.apple.screensharing.agent", 0),
+              ("/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/MacOS/ARDAgent", 1),
+              ("/System/Library/CoreServices/RemoteManagement/screensharingd.bundle/Contents/MacOS/screensharingd", 1),
+          ]
+
+          try:
+              conn = sqlite3.connect(db_path)
+              cur = conn.cursor()
+              cols = [row[1] for row in cur.execute("PRAGMA table_info(access)").fetchall()]
+              print("Colunas encontradas:", cols)
+
+              now = int(time.time())
+              defaults = {
+                  "client_type": 0,
+                  "auth_value": 2,
+                  "auth_reason": 4,
+                  "auth_version": 1,
+                  "allowed": 1,
+                  "prompt_count": 1,
+                  "flags": 0,
+                  "last_modified": now,
+                  "last_reminded": now,
+              }
+
+              for svc in services:
+                  for client, ctype in clients:
+                      row_vals = []
+                      for c in cols:
+                          if c == "service":
+                              row_vals.append(svc)
+                          elif c == "client":
+                              row_vals.append(client)
+                          elif c == "client_type":
+                              row_vals.append(ctype)
+                          else:
+                              row_vals.append(defaults.get(c, None))
+                      placeholders = ",".join(["?"] * len(cols))
+                      col_names = ",".join(cols)
+                      cur.execute(f"INSERT OR REPLACE INTO access ({col_names}) VALUES ({placeholders})", row_vals)
+              conn.commit()
+              conn.close()
+              print("TCC atualizado com sucesso!")
+          except Exception as e:
+              print("Erro ao gravar TCC.db:", e)
+          EOF
+
+      - name: Criar Display Virtual (DeskPad) e ativar ARD/VNC
+        run: |
+          brew install --cask deskpad || true
+          open -a DeskPad || true
+          sleep 4
+          echo "=== DISPLAYS APÓS DESKPAD ==="
           system_profiler SPDisplaysDataType
 
-      - name: Ativar VNC (ARD) e aguardar estabilização
-        run: |
           sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -activate -configure -access -on \
             -clientopts -setvnclegacy -vnclegacy yes \
             -clientopts -setvncpw -vncpw "SuaSenhaForte@123" \
             -restart -agent -privs -all
-          sleep 15
-          echo "=== VERIFICANDO PORTA 5900 ==="
-          lsof -i :5900 || netstat -an | grep 5900 || true
+          sudo launchctl kickstart -k system/com.apple.screensharing.agent || true
+          sleep 10
 
-      - name: Instalar e conectar Tailscale (CLI)
+      - name: Instalar e conectar Tailscale
         run: |
           brew install tailscale
           sudo /opt/homebrew/opt/tailscale/bin/tailscaled &
@@ -40,13 +104,12 @@ jobs:
           echo "=== IP DO MAC NO TAILSCALE ==="
           /opt/homebrew/bin/tailscale ip -4
 
-      - name: Iniciar iOS Simulator e manter sessão ativa
+      - name: Iniciar iOS Simulator e manter sessão
         run: |
           open -a Simulator
           sleep 10
           DEVICE_UDID=$(xcrun simctl list devices available | grep -m 1 "iPhone" | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$DEVICE_UDID" || true
-          # Mantém atividade leve de consulta ao simulador para evitar ociosidade pura
           for i in {1..15}; do
             xcrun simctl list devices booted | grep -E "iPhone|Booted" || true
             sleep 60
