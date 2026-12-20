@@ -12,9 +12,10 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - name: Criar utilizador admin e ativar VNC
+      - name: Criar utilizador admin e ativar VNC + SSH
         run: |
           sudo sysadminctl -addUser admin -fullName "Admin" -password "SuaSenhaForte@123" -admin
+          sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -activate -configure -access -on \
             -clientopts -setvnclegacy -vnclegacy yes \
@@ -24,9 +25,11 @@ jobs:
       - name: Instalar e conectar Tailscale (CLI)
         run: |
           brew install tailscale
-          sudo /opt/homebrew/opt/tailscale/bin/tailscaled &
+          sudo /opt/homebrew/opt/tailscale/bin/tailscaled --tun=userspace-networking --socks5-server=localhost:1055 &
           sleep 3
           sudo /opt/homebrew/bin/tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname=github-mac
+          echo "IP DO MAC NO TAILSCALE:"
+          /opt/homebrew/bin/tailscale ip -4
 
       - name: Abrir o iOS Simulator
         run: |
@@ -37,5 +40,5 @@ jobs:
 
       - name: Manter máquina ativa
         run: |
-          echo "Conecte via VNC no host 'github-mac' (IP do Tailscale) | Usuario: admin"
+          echo "Pronto! Conecte no IP exibido acima | Usuario: admin"
           sleep 2400
