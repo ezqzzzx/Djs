@@ -1,4 +1,4 @@
-name: macOS + iOS Simulator via Commit
+name: macOS + iOS Simulator (Diagnóstico VNC)
 
 on:
   push:
@@ -9,10 +9,17 @@ on:
 jobs:
   macos-ios:
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
 
     steps:
-      - name: Ativar VNC na sessão principal
+      - name: Evitar sleep do display virtual e liberar Firewall
+        run: |
+          sudo pmset -a displaysleep 0 sleep 0 disksleep 0
+          sudo /usr/libexec/ApplicationFirewall/socketfilterfw --setglobalstate off || true
+          echo "=== CHECK DE DISPLAY VIRTUAL ==="
+          system_profiler SPDisplaysDataType
+
+      - name: Ativar VNC (ARD) e aguardar estabilização
         run: |
           sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
@@ -20,6 +27,9 @@ jobs:
             -clientopts -setvnclegacy -vnclegacy yes \
             -clientopts -setvncpw -vncpw "SuaSenhaForte@123" \
             -restart -agent -privs -all
+          sleep 15
+          echo "=== VERIFICANDO PORTA 5900 ==="
+          lsof -i :5900 || netstat -an | grep 5900 || true
 
       - name: Instalar e conectar Tailscale (CLI)
         run: |
@@ -27,17 +37,17 @@ jobs:
           sudo /opt/homebrew/opt/tailscale/bin/tailscaled &
           sleep 3
           sudo /opt/homebrew/bin/tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname=github-mac
-          echo "IP DO MAC NO TAILSCALE:"
+          echo "=== IP DO MAC NO TAILSCALE ==="
           /opt/homebrew/bin/tailscale ip -4
 
-      - name: Abrir o iOS Simulator
+      - name: Iniciar iOS Simulator e manter sessão ativa
         run: |
           open -a Simulator
           sleep 10
           DEVICE_UDID=$(xcrun simctl list devices available | grep -m 1 "iPhone" | grep -oE "[0-9A-F-]{36}")
           xcrun simctl boot "$DEVICE_UDID" || true
-
-      - name: Manter máquina ativa
-        run: |
-          echo "Conecte no IP exibido acima"
-          sleep 2400
+          # Mantém atividade leve de consulta ao simulador para evitar ociosidade pura
+          for i in {1..15}; do
+            xcrun simctl list devices booted | grep -E "iPhone|Booted" || true
+            sleep 60
+          done
