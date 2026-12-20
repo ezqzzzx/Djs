@@ -9,7 +9,7 @@ on:
 jobs:
   macos-ios:
     runs-on: macos-latest
-    timeout-minutes: 45 # Evita gastar toda a cota grátis (multiplicador 10x)
+    timeout-minutes: 45
 
     steps:
       - name: Criar utilizador admin e ativar VNC
@@ -21,10 +21,12 @@ jobs:
             -clientopts -setvncpw -vncpw "SuaSenhaForte@123" \
             -restart -agent -privs -all
 
-      - name: Instalar e conectar Tailscale
+      - name: Instalar e conectar Tailscale (CLI)
         run: |
-          brew install --cask tailscale
-          sudo /Applications/Tailscale.app/Contents/MacOS/Tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname=github-mac
+          brew install tailscale
+          sudo /opt/homebrew/opt/tailscale/bin/tailscaled &
+          sleep 3
+          sudo /opt/homebrew/bin/tailscale up --authkey=${{ secrets.TS_AUTHKEY }} --hostname=github-mac
 
       - name: Abrir o iOS Simulator
         run: |
@@ -35,5 +37,5 @@ jobs:
 
       - name: Manter máquina ativa
         run: |
-          echo "Conecte via VNC no host 'github-mac' (IP do Tailscale) | Utilizador: admin"
+          echo "Conecte via VNC no host 'github-mac' (IP do Tailscale) | Usuario: admin"
           sleep 2400
