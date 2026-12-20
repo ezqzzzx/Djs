@@ -12,19 +12,9 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - name: Diagnóstico de Display e Schema TCC
-        run: |
-          sudo pmset -a displaysleep 0 sleep 0 disksleep 0
-          echo "=== VERSÃO MACOS ==="
-          sw_vers
-          echo "=== DISPLAYS ANTES ==="
-          system_profiler SPDisplaysDataType
-          TCC_DB="/Library/Application Support/com.apple.TCC/TCC.db"
-          echo "=== SCHEMA TCC ==="
-          sudo sqlite3 "$TCC_DB" ".schema access" || echo "TCC protegido por SIP"
-
       - name: Injetar permissões TCC dinamicamente (ScreenCapture + Accessibility)
         run: |
+          sudo pmset -a displaysleep 0 sleep 0 disksleep 0
           sudo python3 - << 'EOF'
           import sqlite3, time
 
@@ -33,67 +23,80 @@ jobs:
           clients = [
               ("com.apple.RemoteDesktop.Agent", 0),
               ("com.apple.screensharing.agent", 0),
+              ("com.apple.screensharing", 0),
               ("/System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/MacOS/ARDAgent", 1),
               ("/System/Library/CoreServices/RemoteManagement/screensharingd.bundle/Contents/MacOS/screensharingd", 1),
+              ("/usr/bin/osascript", 1),
           ]
 
-          try:
-              conn = sqlite3.connect(db_path)
-              cur = conn.cursor()
-              cols = [row[1] for row in cur.execute("PRAGMA table_info(access)").fetchall()]
-              print("Colunas encontradas:", cols)
+          conn = sqlite3.connect(db_path)
+          cur = conn.cursor()
+          cols = [row[1] for row in cur.execute("PRAGMA table_info(access)").fetchall()]
 
-              now = int(time.time())
-              defaults = {
-                  "client_type": 0,
-                  "auth_value": 2,
-                  "auth_reason": 4,
-                  "auth_version": 1,
-                  "allowed": 1,
-                  "prompt_count": 1,
-                  "flags": 0,
-                  "last_modified": now,
-                  "last_reminded": now,
-              }
+          now = int(time.time())
+          defaults = {
+              "client_type": 0,
+              "auth_value": 2,
+              "auth_reason": 4,
+              "auth_version": 1,
+              "allowed": 1,
+              "prompt_count": 1,
+              "flags": 0,
+              "last_modified": now,
+              "last_reminded": now,
+          }
 
-              for svc in services:
-                  for client, ctype in clients:
-                      row_vals = []
-                      for c in cols:
-                          if c == "service":
-                              row_vals.append(svc)
-                          elif c == "client":
-                              row_vals.append(client)
-                          elif c == "client_type":
-                              row_vals.append(ctype)
-                          else:
-                              row_vals.append(defaults.get(c, None))
-                      placeholders = ",".join(["?"] * len(cols))
-                      col_names = ",".join(cols)
-                      cur.execute(f"INSERT OR REPLACE INTO access ({col_names}) VALUES ({placeholders})", row_vals)
-              conn.commit()
-              conn.close()
-              print("TCC atualizado com sucesso!")
-          except Exception as e:
-              print("Erro ao gravar TCC.db:", e)
+          for svc in services:
+              for client, ctype in clients:
+                  row_vals = []
+                  for c in cols:
+                      if c == "service":
+                          row_vals.append(svc)
+                      elif c == "client":
+                          row_vals.append(client)
+                      elif c == "client_type":
+                          row_vals.append(ctype)
+                      else:
+                          row_vals.append(defaults.get(c, None))
+                  placeholders = ",".join(["?"] * len(cols))
+                  col_names = ",".join(cols)
+                  cur.execute(f"INSERT OR REPLACE INTO access ({col_names}) VALUES ({placeholders})", row_vals)
+          conn.commit()
+          conn.close()
+          print("TCC atualizado com sucesso!")
           EOF
 
-      - name: Criar Display Virtual (DeskPad) e ativar ARD/VNC
+      - name: Ativar ARD/VNC e diagnosticar serviços Screen Sharing
         run: |
-          brew install --cask deskpad || true
-          open -a DeskPad || true
-          sleep 4
-          echo "=== DISPLAYS APÓS DESKPAD ==="
-          system_profiler SPDisplaysDataType
-
           sudo launchctl load -w /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
           sudo /System/Library/CoreServices/RemoteManagement/ARDAgent.app/Contents/Resources/kickstart \
             -activate -configure -access -on \
             -clientopts -setvnclegacy -vnclegacy yes \
             -clientopts -setvncpw -vncpw "SuaSenhaForte@123" \
             -restart -agent -privs -all
-          sudo launchctl kickstart -k system/com.apple.screensharing.agent || true
-          sleep 10
+
+          echo "=== SERVIÇOS DE SCREEN SHARING REGISTRADOS ==="
+          sudo launchctl print system 2>/dev/null | grep -i screen || true
+          launchctl print gui/$(id -u) 2>/dev/null | grep -i screen || true
+
+          echo "=== REINICIANDO OS SERVIÇOS CORRETOS ==="
+          sudo launchctl kickstart -k system/com.apple.screensharing || true
+          launchctl kickstart -k gui/$(id -u)/com.apple.screensharing.agent || true
+          sleep 8
+
+      - name: Abrir DeskPad pelo caminho completo e verificar display
+        run: |
+          brew install --cask deskpad
+          sleep 2
+          open /Applications/DeskPad.app
+          sleep 5
+          ps aux | grep -i [D]eskPad || true
+
+          echo "=== TENTANDO ACIONAR MENU DO DESKPAD (SE EXISTIR) ==="
+          osascript -e 'tell application "System Events" to tell process "DeskPad" to get name of every menu item of menu 1 of menu bar item 1 of menu bar 2' 2>/dev/null || true
+
+          echo "=== DISPLAYS APÓS DESKPAD ==="
+          system_profiler SPDisplaysDataType
 
       - name: Instalar e conectar Tailscale
         run: |
